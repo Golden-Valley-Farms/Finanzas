@@ -1023,3 +1023,7 @@ Todo el proyecto es un archivo de 10,700 líneas, así que un diff que mezcla va
 `main` es producción y sale en vivo al instante. Pushear solo cuando el cambio esté probado.
 
 `core.autocrlf=true` en este equipo: el archivo en disco usa CRLF y git lo normaliza a LF al commitear. Es transparente — si `git status` marca `index.html` como modificado sin que hayas tocado nada, es señal de otra cosa, no de finales de línea.
+
+## Inicio de sesión: ojo
+
+**Ojo para ver la contraseña** (27-nov-2026, pedido del usuario, igual en las 4 apps): en el inicio de sesión, un botón con un ojo a la derecha del campo muestra u oculta lo escrito; al dar Entrar se vuelve a tapar. Es un bloque `<style>` + `<script>` al final de `index.html` ("Ojo para ver la contraseña") que envuelve cualquier `input[type=password]` en `.ojo-caja` y le pone `.ojo-btn`; si se cambia, cambiarlo igual en las 4 apps.
