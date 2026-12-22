@@ -10930,10 +10930,11 @@ function folioClientePrefijo(cliente, fechaStr){
 // El consecutivo es por cliente y año, y sale de todo lo que ya trae ese prefijo:
 // envios (cancelados incluidos, conservan su folio) y cargos por cobrar (importados).
 function siguienteFolioCliente(cliente, fechaStr){
-  var pref=folioClientePrefijo(cliente, fechaStr), max=0;
+  var pref=folioClientePrefijo(cliente, fechaStr), max=0, prefL=pref.toLowerCase();
+  // Sin distinguir mayúsculas: los folios viejos de Clemente son CLEM/… y su ID es Clem.
   var ver=function(f){
     f=String(f||'').trim();
-    if(f.indexOf(pref)!==0) return;
+    if(f.toLowerCase().indexOf(prefL)!==0) return;
     var n=parseInt(f.substring(pref.length),10);
     if(n>max) max=n;
   };
@@ -14603,6 +14604,12 @@ function agregarBancoSiNuevo(nombre){
 }
 
 // ---- CLIENTE DROPDOWN ----
+// Nombre del cliente con su ID del catálogo de Deudas (contrapartes) delante, si tiene.
+function cliEsc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
+function cliConIdHtml(nombre){
+  var c=getContraparte(nombre);
+  return (c&&c.clave?'<b style="display:inline-block;min-width:44px;margin-right:8px;color:var(--text3);font-weight:600">'+cliEsc(c.clave)+'</b>':'')+cliEsc(nombre);
+}
 function updateClientesDatalist(){}
 function renderClienteDropdown(){
   var dd=document.getElementById('cliente-dropdown'); if(!dd) return;
@@ -14614,7 +14621,7 @@ function renderClienteDropdown(){
     row.style.cssText='display:flex;justify-content:space-between;align-items:center;padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px';
     row.onmouseenter=function(){this.style.background='var(--green-bg)';};
     row.onmouseleave=function(){this.style.background='';};
-    var name=document.createElement('span'); name.textContent=c; name.style.flex='1';
+    var name=document.createElement('span'); name.innerHTML=cliConIdHtml(c); name.style.flex='1';
     name.onmousedown=function(e){e.preventDefault();document.getElementById('vf-cliente').value=c;hideClienteDropdown();folioClienteVf();};
     var btn=document.createElement('button');
     btn.textContent='×'; btn.title='Eliminar';
@@ -15151,7 +15158,7 @@ function renderComerClienteDropdown(){
     row.style.cssText='display:flex;justify-content:space-between;align-items:center;padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px';
     row.onmouseenter=function(){this.style.background='var(--green-bg)';};
     row.onmouseleave=function(){this.style.background='';};
-    var name=document.createElement('span'); name.textContent=c; name.style.flex='1';
+    var name=document.createElement('span'); name.innerHTML=cliConIdHtml(c); name.style.flex='1';
     name.onmousedown=function(e){e.preventDefault();document.getElementById('cf-cliente').value=c;hideComerClienteDropdown();folioClienteCf();};
     var btn=document.createElement('button');
     btn.textContent='×'; btn.title='Eliminar';
@@ -17800,7 +17807,8 @@ function dgClienteOpciones(){
   lista.sort(function(a,b){return a.localeCompare(b,'es');});
   return '<option value="">— Elige cliente —</option>'+lista.map(function(n){
     var v=n.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
-    return '<option value="'+v+'">'+v+'</option>';
+    var cp=getContraparte(n), id=(cp&&cp.clave)?cliEsc(cp.clave)+' · ':'';
+    return '<option value="'+v+'">'+id+v+'</option>';
   }).join('');
 }
 
