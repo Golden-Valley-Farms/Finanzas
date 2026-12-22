@@ -2190,6 +2190,13 @@ table.dx{width:100%;border-collapse:collapse;min-width:940px;font-size:14.5px}
           <label>Factura</label>
           <input type="text" id="cf-factura" placeholder="Numero de factura">
         </div>
+        <div class="field">
+          <label>Operación</label>
+          <div class="seg" style="display:flex;gap:4px;padding:4px">
+            <button type="button" class="ven-tab active" id="cf-ext-no" style="flex:1" onclick="setCfExterna(false)">Golden</button>
+            <button type="button" class="ven-tab" id="cf-ext-si" style="flex:1" onclick="setCfExterna(true)">Externa</button>
+          </div>
+        </div>
       </div>
       </div><div class="form-col">
       <div class="step-label">Compra — por variedad</div>
@@ -3318,7 +3325,7 @@ async function cargarDesdeSB(){
         fechaLbl:e.fecha_lbl, loc:e.loc, ciclo:e.ciclo,
         cliente:e.cliente, proveedor:e.proveedor,
         flete:parseFloat(e.flete||0), fleteCompra:parseFloat(e.flete_compra||0),
-        factura:e.factura, esComer:e.es_comer,
+        factura:e.factura, esComer:e.es_comer, externa:e.externa===true,
         cancelado:e.cancelado||false, motivoCancelacion:e.motivo_cancelacion||'',
         fechaCancelacion:e.fecha_cancelacion||'',
         totalVenta:parseFloat(e.total_venta||0),
@@ -3545,7 +3552,7 @@ async function sbSaveEnvio(e){
     fecha_lbl:e.fechaLbl||'', loc:e.loc||'', ciclo:e.ciclo||'',
     cliente:e.cliente||'', proveedor:e.proveedor||'',
     flete:e.flete||0, flete_compra:e.fleteCompra||0,
-    factura:e.factura||'', es_comer:e.esComer||false,
+    factura:e.factura||'', es_comer:e.esComer||false, externa:e.externa===true,
     total:e.total||0, partidas:e.partidas||[],
     cancelado:e.cancelado||false, motivo_cancelacion:e.motivoCancelacion||'',
     fecha_cancelacion:e.fechaCancelacion||'',
@@ -8313,6 +8320,7 @@ function renderRcmComerOps(envs, filtroCiclo, contId){
   var kgPorVar = {};
   var kgTotal = 0;
   envs.forEach(function(e){
+    if(e.externa) return;   // no es venta de Golden
     (e.partidas||[]).forEach(function(p){
       var kg = parseFloat(p.kgRecibidos!=null?p.kgRecibidos:p.pesoNeto)||0;
       if(!kg) return;
@@ -10235,6 +10243,7 @@ function renderEnvios(){
         '<span class="tag '+(e.loc||'jal')+'">'+(locNames[e.loc]||e.loc)+'</span>'+
         '<span class="tag general">'+e.ciclo+'</span>'+
         (e.cancelado?'<span class="tag" style="background:var(--camote-bg);color:var(--camote)">🚫 Cancelado</span>':'')+
+        (e.externa?'<span class="tag" style="background:var(--surface2);color:var(--text2)">Externa</span>':'')+
       '</div>'+
       (miniRows?
         '<table class="ven-modal-table" style="margin-top:0">'+
@@ -10525,6 +10534,7 @@ function verEnvio(e){
     '&nbsp;<span class="chip '+(e.loc||'jal')+'">'+(locNames[e.loc]||e.loc)+'</span>';
   document.getElementById('mo-body').innerHTML=
     '<div class="modal-row"><span class="modal-key">Folio</span><span class="modal-val">'+(e.folio||'-')+'</span></div>'+
+    (e.externa?'<div class="modal-row"><span class="modal-key">Operación</span><span class="modal-val">Externa</span></div>':'')+
     (e.cancelado?'<div class="modal-row"><span class="modal-key">Estado</span><span class="modal-val" style="color:var(--camote);font-weight:700">🚫 CANCELADO'+(e.fechaCancelacion?' · '+e.fechaCancelacion:'')+(e.motivoCancelacion?' · '+e.motivoCancelacion:'')+'</span></div>':'')+
     '<div class="modal-row"><span class="modal-key">Fecha</span><span class="modal-val">'+e.fechaLbl+'</span></div>'+
     '<div class="modal-row"><span class="modal-key">Cliente</span><span class="modal-val">'+e.cliente+'</span></div>'+
@@ -15006,7 +15016,8 @@ function envioTotal(e){
   // Un envio cancelado no es ingreso. Aqui se corta una sola vez: esta funcion
   // la suman los 8 puntos donde aparecen ventas (reportes, EDR, resumen por
   // negocio, ingresos por mes/ciclo), asi que no hay que filtrar en cada uno.
-  if(e && e.cancelado) return 0;
+  // Una operación externa (el dinero no es de Golden) tampoco es ingreso.
+  if(e && (e.cancelado || e.externa)) return 0;
   return envioNetoPartidas(e).reduce(function(a,x){return a+x.totalNeto;},0)+parseFloat(e.flete||0);
 }
 
@@ -15032,8 +15043,18 @@ function resetComerFormLabels(){
   if(lbl) lbl.textContent='Encabezado';
 }
 
+// Operación externa (dic-2026): el dinero pasa por Golden pero no es suyo. Genera
+// sus cuentas por pagar y por cobrar, pero no gastos ni ventas (envioTotal da 0).
+var cfExterna=false;
+function setCfExterna(v){
+  cfExterna=!!v;
+  var a=document.getElementById('cf-ext-no'), b=document.getElementById('cf-ext-si');
+  if(a) a.classList.toggle('active',!cfExterna);
+  if(b) b.classList.toggle('active',cfExterna);
+}
 function initComerForm(){
   editandoComerId=null;
+  setCfExterna(false);
   resetComerFormLabels();
   comerPartidasTemp=[];
   var hoyStr=new Date();
@@ -15077,6 +15098,7 @@ function editarOperacionComer(e){
   setV('cf-num', e.num||'');
   setV('cf-folio', e.folio||'');
   setV('cf-factura', e.factura||'');
+  setCfExterna(e.externa===true);
   var iso=e.fecha||'';
   setV('cf-fecha-picker', iso);
   if(iso){ var pp=iso.split('-'); setV('cf-fecha', pp[2]+'/'+pp[1]+'/'+pp[0]); }
@@ -15408,7 +15430,7 @@ function guardarOperacionComer(){
     id: esEdicion?editandoComerId:Date.now(), num:num, folio:(document.getElementById('cf-folio').value||'').trim(), fecha:fecha, fechaLbl:fechaDisplay,
     loc:'com', ciclo:cicloV, cliente:cliente, proveedor:proveedor,
     folioCompra:folioCompraVigente(previoC&&previoC.folioCompra, proveedor, fecha),
-    flete:fleteVenta, fleteCompra:fleteCompra, factura:(document.getElementById('cf-factura').value||'').trim(), esComer:true, total:totalVenta,
+    flete:fleteVenta, fleteCompra:fleteCompra, factura:(document.getElementById('cf-factura').value||'').trim(), esComer:true, externa:cfExterna, total:totalVenta,
     partidas:comerPartidasTemp.map(function(p){
       var kgPagar=p.kgRecibidos&&p.descPct!==''?p.kgRecibidos*(1-parseFloat(p.descPct)/100):parseFloat(p.kgRecibidos||0);
       var totalPartida=(parseFloat(p.kgRecibidos)||0)*(parseFloat(p.precioVenta)||0);
@@ -15438,6 +15460,8 @@ function guardarOperacionComer(){
   try{localStorage.setItem('cc_envios',JSON.stringify(envios));}catch(e){}
   sbSaveEnvio(envioObj);
   sincronizarDeudasEnvio(envioObj);
+  // Una operación externa no es gasto de Golden: solo deja sus cuentas.
+  if(!envioObj.externa){
   // Gasto compra mercancia
   var gastoCompra={id:Date.now()+1,fechaVal:fecha,fechaLbl:fechaDisplay,
     loc:'com',cultivo:'com',cat:'Compra Mercancia',
@@ -15450,6 +15474,7 @@ function guardarOperacionComer(){
       monto:fleteCompra,ciclo:cicloV,sector:'',autoGen:true};
     gastos.unshift(gastoFlete);
     sbSaveGasto(gastoFlete);
+  }
   }
   save();
   agregarProveedorComerSiNuevo(proveedor);

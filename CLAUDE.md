@@ -566,6 +566,8 @@ Ese selector (`#vf-tipo-envio`, etiqueta "Negocio") vive en su **propia tarjeta 
 
 `#cf-num` (el viejo "N° de envío" de comercializadora) lleva ahora la misma etiqueta **"Folio Negocio"** que `#vf-num`, para que los dos formularios usen el mismo nombre para el mismo concepto — el id no cambió, solo el texto visible.
 
+**Operación externa** (22-dic-2026, a pedido). Campo **Operación · Golden / Externa** al final del encabezado de comercializadora (`setCfExterna()`, estado en `cfExterna`). Es para compras en que el dinero pasa por Golden pero no es suyo (p. ej. una compra a Clemente). `envio.externa` ↔ columna `envios.externa` (boolean, default false), cuatro capas cableadas. Efectos: `sincronizarDeudasEnvio()` **sí** genera la por pagar y la por cobrar de siempre (y con ellas entran al Flujo); `guardarOperacionComer()` **no** crea los gastos `autoGen` de compra y flete (al editar sí borra los viejos); `envioTotal()` devuelve 0 igual que con un cancelado, así que no suma a ventas en ningún reporte, Resumen ni EDR; `renderRcmComerOps()` tampoco cuenta sus kg. En la lista de envíos lleva la etiqueta *Externa* y en el detalle un renglón Operación.
+
 **Comercializadora ganó su propio campo Factura** (`#cf-factura`), que no existía antes de la fusión. No hizo falta tocar el esquema: `factura` ya era columna de `envios` y ya viajaba en `sbSaveEnvio()`/`cargarDesdeSB()` porque la usa el formulario de envío normal — solo hubo que sumar el input y cablearlo en `initComerForm()` (limpia), `editarOperacionComer()` (puebla desde `e.factura`) y `guardarOperacionComer()` (lo mete en `envioObj.factura`).
 
 ### Partidas de camote: peso bruto y cajas (oct-2026)
