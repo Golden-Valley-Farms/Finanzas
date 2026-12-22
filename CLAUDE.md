@@ -212,6 +212,15 @@ Ojo (ago-2026): hasta este cambio, la rama `com` de `sincronizarDeudasEnvio()` e
 
 **No hubo migración masiva**: había 27 envíos vivos con cargo importado del mismo folio y solo uno estaba duplicado. Cada uno se limpia solo la próxima vez que se guarde ese envío.
 
+### Reembolso de saldo a favor (22-dic-2026)
+
+Cuando un cliente paga de más y se le regresa dinero (o un proveedor nos lo regresa). **Se guarda como deuda de la misma dirección con `refKind:'reembolso'`** (columna `ref_kind`, sin esquema nuevo), folio `REEMBOLSO/<ID>/<año>/<n>` (`generarFolioReembolso()`), `origen:'manual'`. `esReembolso(d)` lo identifica.
+
+- **No es un cargo**: `calcContraparte()` lo saca de los cargos (los pagos nunca se le aplican por FIFO) y lo procesa en orden de fecha+id junto a los pagos, tomando del saldo a favor de ese momento (`favorDespues`). Devuelve aparte `reembolsos` (misma forma que un renglón + `reembolso:true`). Lo que no alcanzó saldo a favor se cubre con el sobrante final y, si aún falta, queda como saldo pendiente (entra a `saldoTotal` y a `cuentaPendientes()`). Las cuentas `corriente` no cambian: ahí suma como cargo al saldo corrido, que da lo mismo.
+- **Botón "Devolver saldo a favor"** en `dctaHeadHtml()`, solo si `cuentaAFavor()` > 0.5 → `abrirReembolso()` / `confirmarReembolso()`, que no deja pasar del saldo a favor.
+- **Dónde se ve:** un renglón propio (`tr.reemb`) en la tabla de la cuenta ("Todos los cargos"), con monto negativo, "a favor $X" y estatus *Reembolso*; mezclado por fecha con los pagos en la pestaña Pagos (`dctaMovsHtml(pagos, palabra, reembs)`); en el estado de cuenta completo un renglón; en el historial en la columna de pagos, en negativo y rojo. `docResumenCuenta()` lo resta de lo pagado, no lo suma a lo facturado. Nunca sale en Pendientes, vencidos, "Aplicar a" ni en la nota de pago.
+- Los 4 de Clemente Duarte se marcaron así el 22-dic-2026.
+
 ### Folio de compra (sep-2026)
 
 **Las cuentas por pagar de compras llevan su propio folio, `Compra/<ID del proveedor>/<año>/<consecutivo>`** (ej. `Compra/Pollo/2026/001`), no el Folio Cliente de la venta. Dos compras vendidas juntas comparten folio de venta, pero cada una tiene su folio de compra y su Folio Negocio. De paso, el proveedor ya no ve el folio del cliente en sus documentos.

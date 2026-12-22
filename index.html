@@ -1228,6 +1228,11 @@ table.dx{width:100%;border-collapse:collapse;min-width:940px;font-size:14.5px}
 .dx td.est.ok{background:var(--green-bg);color:var(--green)}
 .dx td.est.pend{background:rgba(216,169,21,.16);color:var(--maiz)}
 .dx td.est.canc{background:var(--surface2);color:var(--text3)}
+.dx tr.reemb td{border-top:1px solid var(--border)}
+.dx tr.reemb td.l:first-child{font-weight:700;font-size:13px;color:var(--text2)}
+.dx tr.reemb td.saldo small{font-size:11.5px;font-weight:600;color:var(--jal)}
+.dx td.est.reemb{background:var(--surface2);color:var(--jal);font-size:14px}
+.dx td.est.reemb .del{border:0;background:none;color:var(--text3);font-size:16px;cursor:pointer;margin-left:6px;line-height:1}
 .dx td.est small{display:block;font-size:12.5px;font-weight:700;margin-top:4px;color:var(--text2)}
 .dx td.est small.venc{color:var(--rojo)}
 .dx tbody tr:last-child td{border-bottom:0}
@@ -11035,12 +11040,31 @@ function _ordenar(arr){
     return fa<fb?-1:fa>fb?1:(a.id-b.id);
   });
 }
+// Reembolso de saldo a favor (dic-2026): dinero que se le regresa al cliente (o que
+// el proveedor nos regresa) porque pagó de más. Se guarda como una deuda de la misma
+// dirección con refKind 'reembolso', pero NO es un cargo: los pagos no se le aplican
+// por FIFO, sino que sale del saldo a favor. Ver calcContraparte().
+function esReembolso(d){ return !!d && d.refKind==='reembolso'; }
 function calcContraparte(tipo, nombre){
-  var ds=_ordenar(deudas.filter(function(d){return d.tipo===tipo && d.contraparte===nombre;}));
+  var todasD=_ordenar(deudas.filter(function(d){return d.tipo===tipo && d.contraparte===nombre;}));
+  var ds=todasD.filter(function(d){ return !esReembolso(d); });
   var ps=_ordenar(pagosDeuda.filter(function(p){return p.tipo===tipo && p.contraparte===nombre;}));
   var res=ds.map(function(d){return {deuda:d, aplicado:0, pagos:[]};});
+  var reembs=todasD.filter(esReembolso).map(function(d){ return {deuda:d, reembolso:true, aplicado:0, pagos:[], favorDespues:0}; });
   var saldoAFavor=0, di=0;
-  ps.forEach(function(p){
+  // Pagos y reembolsos en orden de fecha (e id): un reembolso toma del saldo a favor
+  // que haya en ese momento.
+  var eventos=ps.map(function(p){ return {p:p, f:p.fecha||'', id:p.id||0}; })
+    .concat(reembs.map(function(r){ return {r:r, f:r.deuda.fecha||'', id:r.deuda.id||0}; }))
+    .sort(function(a,b){ return a.f<b.f?-1:a.f>b.f?1:((a.id||0)-(b.id||0)); });
+  eventos.forEach(function(ev){
+    if(ev.r){
+      var montoR=parseFloat(ev.r.deuda.monto)||0;
+      var tomaR=Math.min(saldoAFavor, montoR);
+      ev.r.aplicado=tomaR; saldoAFavor-=tomaR; ev.r.favorDespues=saldoAFavor;
+      return;
+    }
+    var p=ev.p;
     var restante=parseFloat(p.monto)||0;
     // Reparto guardado (p.aplicaciones = [{deudaId, monto}]): se aplica tal cual,
     // antes que nada. Solo lo traen pagos históricos cargados a mano para que la
@@ -11090,9 +11114,16 @@ function calcContraparte(tipo, nombre){
     }
     if(restante>0.005) saldoAFavor+=restante;
   });
+  // Un reembolso que en su fecha no alcanzó saldo a favor (p. ej. por un cargo
+  // capturado después con fecha vieja) se cubre con lo que haya sobrado al final;
+  // lo que aún falte queda como saldo pendiente.
+  reembs.forEach(function(r){
+    var faltaR=(parseFloat(r.deuda.monto)||0)-r.aplicado;
+    if(faltaR>0.005 && saldoAFavor>0.005){ var t=Math.min(faltaR,saldoAFavor); r.aplicado+=t; saldoAFavor-=t; }
+  });
   var saldoTotal=0;
-  res.forEach(function(s){ s.saldo=(parseFloat(s.deuda.monto)||0)-s.aplicado; s.liquidada=s.saldo<=0.005; saldoTotal+=Math.max(0,s.saldo); });
-  return {items:res, saldoTotal:saldoTotal, saldoAFavor:saldoAFavor};
+  res.concat(reembs).forEach(function(s){ s.saldo=(parseFloat(s.deuda.monto)||0)-s.aplicado; s.liquidada=s.saldo<=0.005; saldoTotal+=Math.max(0,s.saldo); });
+  return {items:res, reembolsos:reembs, saldoTotal:saldoTotal, saldoAFavor:saldoAFavor};
 }
 
 function calcCorriente(tipo, nombre){
@@ -11121,7 +11152,7 @@ function calcSaldoCuenta(tipo, nombre){
   }
   var f=calcContraparte(tipo, nombre);
   var nP=pagosDeuda.filter(function(p){return p.tipo===tipo && p.contraparte===nombre;}).length;
-  return {saldo:f.saldoTotal, aFavor:f.saldoAFavor, n:f.items.length+nP, moneda:c.moneda||'MXN', clave:c.clave||''};
+  return {saldo:f.saldoTotal, aFavor:f.saldoAFavor, n:f.items.length+f.reembolsos.length+nP, moneda:c.moneda||'MXN', clave:c.clave||''};
 }
 function fmtUSD(n){ n=parseFloat(n)||0; return 'US$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function fmtMon(n, moneda){ return moneda==='USD'?fmtUSD(n):fmt(n); }
@@ -11243,7 +11274,8 @@ function cuentaPendientes(tipo, nombre){
       if(neto-cubre>0.005) pend.push({deuda:d, saldo:neto-cubre});
     });
   } else {
-    calcContraparte(tipo,nombre).items.forEach(function(s){
+    var rc=calcContraparte(tipo,nombre);
+    rc.items.concat(rc.reembolsos).forEach(function(s){
       if(!s.liquidada && s.saldo>0.005) pend.push({deuda:s.deuda, saldo:s.saldo});
     });
   }
@@ -12787,7 +12819,11 @@ function docPlazo(d){
 }
 function docResumenCuenta(tipo, nombre){
   var fact=0, pag=0;
-  deudas.forEach(function(d){ if(d.tipo===tipo && d.contraparte===nombre) fact+=parseFloat(d.monto)||0; });
+  // Un reembolso no es facturado: resta de lo pagado (el saldo da lo mismo).
+  deudas.forEach(function(d){
+    if(d.tipo!==tipo || d.contraparte!==nombre) return;
+    if(esReembolso(d)) pag-=parseFloat(d.monto)||0; else fact+=parseFloat(d.monto)||0;
+  });
   pagosDeuda.forEach(function(p){ if(p.tipo===tipo && p.contraparte===nombre) pag+=parseFloat(p.monto)||0; });
   return {facturado:fact, pagado:pag, saldo:fact-pag};
 }
@@ -12908,7 +12944,7 @@ function docEstadoFifo(tipo, nombre, completo){
   var porFecha=function(a,b){ return docOrdenFolio(a.deuda,b.deuda); };
   // El completo también lleva los envíos cancelados (en gris, sin sumar al saldo), y
   // los cargos con el mismo Folio Cliente van en un solo bloque (agruparPorFolioCliente).
-  var todosG=agruparPorFolioCliente(cuentaConCancelados(r.items,tipo,nombre),tipo);
+  var todosG=agruparPorFolioCliente(cuentaConCancelados(r.items.concat(r.reembolsos),tipo,nombre),tipo);
   var pend=todosG.filter(function(s){return !s.liquidada;});
   var lista=completo?todosG:pend;
   // El de proveedor va más ancho porque lleva cuatro columnas más (bruto,
@@ -12965,6 +13001,22 @@ function docEstadoFifo(tipo, nombre, completo){
     }});
   }
   lista.forEach(function(s){
+    if(s.reembolso){
+      // Reembolso de saldo a favor: un renglón, sin bloque de envío.
+      var dR=s.deuda, faltaR=Math.max(0,s.saldo);
+      bloques.push({h:30, draw:function(ctx,y,W){
+        docRegla(ctx,y+3,DOC_PAD,W-DOC_PAD,DOC_LINEA,1);
+        docTxt(ctx,docCorta(ctx,dR.folioExterno||'REEMBOLSO',DOC_X_FECHA-DOC_PAD-14,docFM(600,11)),DOC_PAD+8,y+20,docFM(600,11),DOC_TINTA);
+        docTxt(ctx,docFechaDia(dR.fecha),DOC_X_FECHA,y+20,docFS(400,11),DOC_TENUE);
+        docTxt(ctx,docCorta(ctx,dR.desc||'Reembolso de saldo a favor',anchoCon,docFS(400,12)),xCon,y+20,docFS(400,12),DOC_TEXTO2);
+        docTxt(ctx,'−'+docMonCta(dR.monto,mon),xMonto,y+20,docFM(500,11.5),DOC_ROJO,'right');
+        if(faltaR>0.005) docTxt(ctx,docMonCta(faltaR,mon),xSaldo,y+20,docFM(700,12),DOC_ROJO,'right');
+        else docTxt(ctx,'a favor '+docMonCta(s.favorDespues,mon),xSaldo,y+20,docFM(600,11),DOC_TENUE,'right');
+        docTxt(ctx,'Reembolso',xEst0+ANCHO_EST/2,y+20,docFS(800,13),DOC_TENUE,'center');
+      }});
+      bloques.push({h:14});
+      return;
+    }
     if(s.cancelado){
       var dC=s.deuda, linC=s.lineas.length?s.lineas:[{concepto:'Cargo', monto:dC.monto}];
       var hC=30+linC.length*26+26;
@@ -13138,9 +13190,12 @@ function docHistorial(tipo, nombre, anio){
   var accent=DOC_ACCENT[tipo];
   var esCliente=(tipo==='cobrar');
   var anios=docAniosHistorial(anio), etqAnio=docEtqHistorial(anio);
-  var cargos=deudas.filter(function(d){return d.tipo===tipo && d.contraparte===nombre && anios.indexOf(docAnio(d.fecha))>=0;})
+  var cargos=deudas.filter(function(d){return d.tipo===tipo && d.contraparte===nombre && !esReembolso(d) && anios.indexOf(docAnio(d.fecha))>=0;})
     .sort(docOrdenFolio);
+  // Los reembolsos van en la columna de pagos, en negativo: es dinero que se regresó.
   var pagos=pagosDeuda.filter(function(p){return p.tipo===tipo && p.contraparte===nombre && anios.indexOf(docAnio(p.fecha))>=0;})
+    .concat(deudas.filter(function(d){return d.tipo===tipo && d.contraparte===nombre && esReembolso(d) && anios.indexOf(docAnio(d.fecha))>=0;})
+      .map(function(d){ return {id:d.id, fecha:d.fecha, folio:d.folioExterno||'REEMBOLSO', monto:-(parseFloat(d.monto)||0), reemb:true}; }))
     .sort(docOrdenFolio);
   var n=Math.max(cargos.length,pagos.length);
   var W=1000, mitad=W/2, gap=16;
@@ -13156,7 +13211,7 @@ function docHistorial(tipo, nombre, anio){
   function fila(ctx,y,x1,x2,folio,fecha,monto,col){
     docTxt(ctx,docCorta(ctx,folio,(x2-x1)*0.30,docFM(500,10.5)),x1+4,y+14,docFM(500,10.5),DOC_TINTA);
     docTxt(ctx,docFechaDia(fecha),x1+(x2-x1)*0.33,y+14,docFS(400,10),DOC_TENUE);
-    docTxt(ctx,docMonCta(monto,mon),x2-4,y+14,docFM(500,10.5),col,'right');
+    docTxt(ctx,(monto<0?'−':'')+docMonCta(Math.abs(monto),mon),x2-4,y+14,docFM(500,10.5),col,'right');
     docRegla(ctx,y+19,x1,x2,DOC_LINEA,1);
   }
   var bloques=[docHead('Historial '+etqAnio, nombre, docHoy(), accent)];
@@ -13170,7 +13225,7 @@ function docHistorial(tipo, nombre, anio){
       bloques.push({h:20, draw:function(ctx,y,W){
         var c=cargos[k], p=pagos[k];
         if(c) fila(ctx,y,izqX,izqFin,c.folioExterno||c.factura||'Cargo',c.fecha,c.monto,DOC_TINTA);
-        if(p) fila(ctx,y,derX,derFin,p.folio||'PAGO',p.fecha,p.monto,DOC_VERDE);
+        if(p) fila(ctx,y,derX,derFin,p.folio||'PAGO',p.fecha,p.monto,p.reemb?DOC_ROJO:DOC_VERDE);
       }});
     })(i);
   }
@@ -13642,6 +13697,7 @@ function dctaHeadHtml(tipo, nombre, esCorriente){
       '</div>'+
       '<div class="dcta-acc">'+
         '<button class="dcta-btn" onclick="abrirDocsCuenta()">Documentos</button>'+
+        (cuentaAFavor(tipo,nombre)>0.5?'<button class="dcta-btn" onclick="abrirReembolso()">Devolver saldo a favor</button>':'')+
         '<button class="dcta-btn pri" onclick="abrirRegistrarPago()">'+((tipo==='cobrar')?'Registrar pago':'Registrar abono')+'</button>'+
       '</div>'+
     '</div>';
@@ -13768,7 +13824,8 @@ function dctaBodyFifo(tipo, nombre){
   var accent=(tipo==='cobrar')?'var(--green)':'var(--fram)';
   var palabraPago=(tipo==='cobrar')?'Pagos':'Abonos';
   // Cargos con el mismo Folio Cliente van juntos (agruparPorFolioCliente).
-  var todos=agruparPorFolioCliente(cuentaConCancelados(r.items,tipo,nombre),tipo);
+  // Los reembolsos van en su renglón, en el lugar que les toca por fecha.
+  var todos=agruparPorFolioCliente(cuentaConCancelados(r.items.concat(r.reembolsos),tipo,nombre),tipo);
   var pend=todos.filter(function(s){ return !s.liquidada; });
   var venc=pend.filter(function(s){ var dv=deudaDiasVencido(s.deuda); return dv!==null&&dv>0; });
   var pagos=_ordenar(pagosDeuda.filter(function(p){return p.tipo===tipo && p.contraparte===nombre;}));
@@ -13777,10 +13834,10 @@ function dctaBodyFifo(tipo, nombre){
     dctaChipHtml('pend','Pendientes',pend.length,tipo)+
     dctaChipHtml('todos','Todos los cargos',todos.length,tipo)+
     dctaChipHtml('venc','Solo vencidos',venc.length,tipo)+
-    dctaChipHtml('movs',palabraPago,pagos.length,tipo)+
+    dctaChipHtml('movs',palabraPago,pagos.length+r.reembolsos.length,tipo)+
     '</div>';
 
-  if(dctaFiltro==='movs') return h+dctaMovsHtml(pagos, palabraPago);
+  if(dctaFiltro==='movs') return h+dctaMovsHtml(pagos, palabraPago, r.reembolsos);
 
   var filas=(dctaFiltro==='pend')?pend:(dctaFiltro==='venc'?venc:todos);
   if(!filas.length){
@@ -13812,6 +13869,18 @@ function dctaExcelHtml(tipo, nombre, filas, r, sumSaldo, sumVenc){
     '<th>Peso neto</th><th>Precio/kg</th><th>Monto</th><th>Saldo</th><th class="c">Estatus</th></tr></thead><tbody>';
   filas.forEach(function(s){
     var d=s.deuda;
+    if(s.reembolso){
+      // Reembolso de saldo a favor: un solo renglón, sin bloque de envío.
+      var faltaR=Math.max(0,s.saldo);
+      h+='<tr class="reemb"><td class="l">'+(d.folioExterno||'Reembolso')+'</td>'+
+        '<td class="l">'+fmtFechaCorta(d.fecha)+'</td>'+
+        '<td class="l">'+(d.desc||'Reembolso de saldo a favor')+'</td><td></td><td></td><td></td><td></td>'+
+        '<td class="neg">−'+fmtMon2(d.monto,mon)+'</td>'+
+        '<td class="saldo">'+(faltaR>0.005?'<span class="neg">'+fmtMon2(faltaR,mon)+'</span>':'<small>a favor</small> '+fmtMon2(s.favorDespues,mon))+'</td>'+
+        '<td class="est reemb">Reembolso'+
+          (d.origen==='manual'?'<button class="del" onclick="borrarDeudaDesdeModal('+d.id+')" title="Eliminar">×</button>':'')+'</td></tr>';
+      return;
+    }
     if(s.cancelado){
       // Envío cancelado: lo que salió, el renglón de cancelación y saldo $0, en gris.
       var nC=1+s.lineas.length+1;
@@ -13952,13 +14021,31 @@ function dctaDetalleHtml(s, palabraPago){
   h+='</div></td></tr>';
   return h;
 }
-function dctaMovsHtml(pagos, palabraPago){
-  if(!pagos.length) return '<div class="empty" style="padding:40px 20px;text-align:center"><div class="empty-text">Sin '+palabraPago.toLowerCase()+' registrados.</div></div>';
+function dctaMovsHtml(pagos, palabraPago, reembs){
+  reembs=reembs||[];
+  if(!pagos.length && !reembs.length) return '<div class="empty" style="padding:40px 20px;text-align:center"><div class="empty-text">Sin '+palabraPago.toLowerCase()+' registrados.</div></div>';
   var h='<div class="fintab-wrap auto dcta-scroll"><table class="fintab"><thead><tr>'+
     '<th class="txt">Folio</th><th class="txt">Fecha</th><th class="txt">Nota</th><th class="txt">Aplicado a</th><th>Monto</th><th></th></tr></thead><tbody>';
   // En orden cronológico, como las otras dos tablas de la cuenta: la ventana abre
   // abajo (lo más reciente) y se sube con el scroll para ver lo viejo.
-  pagos.forEach(function(p){
+  // Pagos y reembolsos juntos, por fecha: lo que entró y lo que se regresó.
+  var movs=pagos.map(function(p){ return {p:p, f:p.fecha||'', id:p.id||0}; })
+    .concat(reembs.map(function(s){ return {r:s.deuda, f:s.deuda.fecha||'', id:s.deuda.id||0}; }))
+    .sort(function(a,b){ return a.f<b.f?-1:a.f>b.f?1:((a.id||0)-(b.id||0)); });
+  movs.forEach(function(m){
+    if(m.r){
+      var d=m.r;
+      h+='<tr>'+
+        '<td class="txt num">'+(d.folioExterno||'Reembolso')+'</td>'+
+        '<td class="txt" style="color:var(--text3)">'+fmtFechaCorta(d.fecha)+'</td>'+
+        '<td class="txt" style="color:var(--text2)">'+(d.desc||'—')+'</td>'+
+        '<td class="txt" style="color:var(--text3)">Reembolso del saldo a favor</td>'+
+        '<td class="num" style="font-weight:700;color:var(--rojo)">−'+fmt2(d.monto)+'</td>'+
+        '<td class="num">'+(d.origen==='manual'?'<button onclick="borrarDeudaDesdeModal('+d.id+')" title="Eliminar" style="background:none;border:none;color:var(--text3);font-size:16px;cursor:pointer;line-height:1">×</button>':'')+'</td>'+
+        '</tr>';
+      return;
+    }
+    var p=m.p;
     var dir='';
     if(p.dirigidoA){
       for(var i=0;i<deudas.length;i++){ if(String(deudas[i].id)===String(p.dirigidoA)){ dir=deudas[i].folioExterno||'un cargo'; break; } }
@@ -14037,6 +14124,58 @@ function abrirRegistrarPago(){
     '</div>';
   document.getElementById('overlay').classList.add('open');
   setTimeout(function(){var i=document.getElementById('dp-monto'); if(i) i.focus();},100);
+}
+
+// ── Reembolso de saldo a favor (dic-2026) ──
+// El botón solo aparece cuando la cuenta tiene saldo a favor, y no deja regresar más
+// de eso. Se guarda como deuda de la misma dirección con refKind 'reembolso' (ver
+// esReembolso / calcContraparte); en cuentas corriente suma como cargo al saldo
+// corrido, que es lo mismo: baja lo que está a su favor.
+function cuentaAFavor(tipo, nombre){ return calcSaldoCuenta(tipo,nombre).aFavor||0; }
+function generarFolioReembolso(tipo, contraparte, fecha){
+  var anio=(fecha||'').substring(0,4) || String(new Date().getFullYear());
+  var c=getContraparte(contraparte), max=0;
+  deudas.forEach(function(d){
+    if(!esReembolso(d) || d.tipo!==tipo || d.contraparte!==contraparte || (d.fecha||'').substring(0,4)!==anio) return;
+    var m=String(d.folioExterno||'').match(/(\d+)\s*$/);
+    if(m){ var n=parseInt(m[1],10); if(n>max) max=n; }
+  });
+  return 'REEMBOLSO/'+((c&&c.clave)?c.clave:contraparte)+'/'+anio+'/'+String(max+1).padStart(3,'0');
+}
+function abrirReembolso(){
+  var tipo=deudaModalTipo, nombre=deudaModalNombre;
+  var fav=cuentaAFavor(tipo,nombre);
+  var hoy=new Date().toISOString().substring(0,10);
+  document.getElementById('mo-title').innerHTML='Devolver saldo a favor \u2014 '+nombre;
+  document.getElementById('mo-body').innerHTML=
+    '<div class="field" style="margin-bottom:10px"><label>Monto <span style="font-size:11px;color:var(--text3);text-transform:none;letter-spacing:0">(a favor: '+fmtMon2(fav,cpMoneda(nombre))+')</span></label>'+
+      '<div class="monto-wrap"><span class="monto-prefix">$</span><input type="number" id="rb-monto" value="'+(Math.round(fav*100)/100)+'" min="0" step="0.01"></div></div>'+
+    '<div class="field" style="margin-bottom:10px"><label>Fecha</label><input type="date" id="rb-fecha" value="'+hoy+'" style="'+_dsInput+'"></div>'+
+    '<div class="field" style="margin-bottom:14px"><label>Nota <span style="font-size:10px;color:var(--text3);text-transform:none;letter-spacing:0">(opcional)</span></label><input type="text" id="rb-desc" placeholder="Referencia, banco..." style="width:100%"></div>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'+
+      '<button onclick="refrescarCuentaDeuda()" style="padding:11px;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px;font-weight:600;cursor:pointer;font-family:var(--font)">Cancelar</button>'+
+      '<button class="btn-main" style="margin:0" onclick="confirmarReembolso()">Guardar</button>'+
+    '</div>';
+  document.getElementById('overlay').classList.add('open');
+  setTimeout(function(){var i=document.getElementById('rb-monto'); if(i) i.focus();},100);
+}
+function confirmarReembolso(){
+  var tipo=deudaModalTipo, nombre=deudaModalNombre;
+  var monto=parseFloat((document.getElementById('rb-monto')||{}).value)||0;
+  var fecha=(document.getElementById('rb-fecha')||{}).value||'';
+  var nota=((document.getElementById('rb-desc')||{}).value||'').trim();
+  var fav=cuentaAFavor(tipo,nombre);
+  if(monto<=0){ showToast('Ingresa un monto válido'); return; }
+  if(!fecha){ showToast('Selecciona una fecha'); return; }
+  if(monto>fav+0.005){ showToast('No puede ser más que el saldo a favor ('+fmtMon2(fav,cpMoneda(nombre))+')'); return; }
+  var concepto='Reembolso de saldo a favor';
+  var d={id:Date.now(), tipo:tipo, contraparte:nombre, fecha:fecha, ciclo:'', origen:'manual',
+    folioExterno:generarFolioReembolso(tipo,nombre,fecha), refId:null, refKind:'reembolso',
+    items:[{concepto:concepto, monto:monto}], monto:monto, desc:nota||concepto, factura:'',
+    moneda:cpMoneda(nombre), tipoCambio:0, interes:0, nc:0, negocio:''};
+  deudas.push(d); saveDeudas(); sbSaveDeuda(d);
+  refrescarCuentaDeuda(); renderDeudas();
+  showToast('Reembolso registrado');
 }
 
 // Selector "Aplicar a" del formulario de pago. Solo en cuentas modo fifo con más de
