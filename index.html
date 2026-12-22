@@ -1198,6 +1198,10 @@ body #sc-deudas #deuda-list{display:block}
 .dcta-clave{font-size:13px;font-weight:600;color:var(--text3)}
 .dcta-nom{font-size:26px;font-weight:800;letter-spacing:-.02em}
 .dcta-gear{border:0;background:none;cursor:pointer;font-size:16px;padding:2px}
+.dcta-lados{display:inline-flex;gap:2px;padding:3px;border-radius:12px;background:var(--track)}
+.dcta-lados button{border:0;background:none;border-radius:9px;padding:8px 14px;font:600 14px var(--font);color:var(--text2);cursor:pointer;white-space:nowrap}
+.dcta-lados button b{font-weight:700;margin-left:4px}
+.dcta-lados button.active{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .dcta-acc{display:flex;gap:8px}
 .dcta-btn{border:0;border-radius:12px;padding:11px 18px;font:700 14.5px var(--font);cursor:pointer;background:var(--track);color:var(--text)}
 .dcta-btn.pri{background:var(--green);color:#fff}
@@ -13737,9 +13741,10 @@ function dctaHeadHtml(tipo, nombre, esCorriente){
       '<div class="dcta-tit">'+
         (c.clave?'<span class="dcta-clave">'+c.clave+'</span>':'')+
         '<span class="dcta-nom">'+nombre+'</span>'+
-        '<span class="chip '+(tipo==='cobrar'?'jal':'com')+'">'+(tipo==='cobrar'?'Por cobrar':'Por pagar')+'</span>'+
+        (dctaTieneLado(otroLado(tipo),nombre)?'':'<span class="chip '+(tipo==='cobrar'?'jal':'com')+'">'+(tipo==='cobrar'?'Por cobrar':'Por pagar')+'</span>')+
         (mon==='USD'?'<span class="ca-usd">USD</span>':'')+
         '<button class="dcta-gear" onclick="abrirEditarContraparte(deudaModalNombre,\'cuenta\',\''+tipo+'\')" title="Editar cliente">⚙️</button>'+
+        dctaLadosHtml(tipo,nombre,mon)+
       '</div>'+
       '<div class="dcta-acc">'+
         '<button class="dcta-btn" onclick="abrirDocsCuenta()">Documentos</button>'+
@@ -13747,6 +13752,29 @@ function dctaHeadHtml(tipo, nombre, esCorriente){
         '<button class="dcta-btn pri" onclick="abrirRegistrarPago()">'+((tipo==='cobrar')?'Registrar pago':'Registrar abono')+'</button>'+
       '</div>'+
     '</div>';
+}
+// Dic-2026 (a pedido): un cliente al que le compramos y le vendemos (Clemente)
+// tiene las dos cuentas; dos botones juntos en el encabezado cambian de lado sin
+// volver a la lista. Solo salen si el otro lado tiene movimientos.
+function otroLado(tipo){ return tipo==='cobrar'?'pagar':'cobrar'; }
+function dctaTieneLado(tipo, nombre){
+  var i;
+  for(i=0;i<deudas.length;i++){ if(deudas[i].tipo===tipo && deudas[i].contraparte===nombre) return true; }
+  for(i=0;i<pagosDeuda.length;i++){ if(pagosDeuda[i].tipo===tipo && pagosDeuda[i].contraparte===nombre) return true; }
+  return false;
+}
+function dctaLadosHtml(tipo, nombre, mon){
+  if(!dctaTieneLado(otroLado(tipo),nombre)) return '';
+  function btn(t){
+    var s=calcSaldoCuenta(t,nombre);
+    return '<button class="'+(t===tipo?'active':'')+'" onclick="dctaCambiarLado(\''+t+'\')">'+
+      (t==='cobrar'?'Nos debe':'Le debemos')+' <b>'+fmtMon2(s.saldo,mon)+'</b></button>';
+  }
+  return '<div class="dcta-lados">'+btn('cobrar')+btn('pagar')+'</div>';
+}
+function dctaCambiarLado(t){
+  if(t===deudaModalTipo) return;
+  abrirDeudaContraparte(t, deudaModalNombre);
 }
 function dctaHeadTarjetaHtml(tipo, nombre, esCorriente){
   var c=getContraparte(nombre)||{};
