@@ -11060,6 +11060,19 @@ function calcContraparte(tipo, nombre){
   eventos.forEach(function(ev){
     if(ev.r){
       var montoR=parseFloat(ev.r.deuda.monto)||0;
+      // Reembolso anclado a un cargo (refId = id del cargo): sale del saldo a favor
+      // que quedó dentro de ese bloque y se pinta ahí, como un renglón más.
+      if(ev.r.deuda.refId){
+        var anc=null;
+        for(var q=0;q<res.length;q++){ if(String(res[q].deuda.id)===String(ev.r.deuda.refId)){ anc=res[q]; break; } }
+        if(anc){
+          anc.aplicado-=montoR;
+          anc.pagos.push({pago:{id:'r'+ev.r.deuda.id, folio:ev.r.deuda.folioExterno||'REEMBOLSO', fecha:ev.r.deuda.fecha, desc:'Reembolso de saldo a favor'},
+            monto:montoR, sube:true, saldoDespues:(parseFloat(anc.deuda.monto)||0)-anc.aplicado});
+          ev.r.aplicado=montoR; ev.r.anclado=true; ev.r.favorDespues=saldoAFavor;
+          return;
+        }
+      }
       var tomaR=Math.min(saldoAFavor, montoR);
       ev.r.aplicado=tomaR; saldoAFavor-=tomaR; ev.r.favorDespues=saldoAFavor;
       return;
@@ -11075,7 +11088,9 @@ function calcContraparte(tipo, nombre){
       for(var k=0;k<res.length;k++){
         if(String(res[k].deuda.id)!==String(a.deudaId)) continue;
         var faltaA=(parseFloat(res[k].deuda.monto)||0)-res[k].aplicado;
-        var aplicaA=Math.min(restante, parseFloat(a.monto)||0, Math.max(0,faltaA));
+        // a.todo: el monto entero se queda en ese cargo aunque lo pase (el sobrante
+        // es saldo a favor dentro del bloque; ver el traspaso al final).
+        var aplicaA=a.todo?Math.min(restante, parseFloat(a.monto)||0):Math.min(restante, parseFloat(a.monto)||0, Math.max(0,faltaA));
         if(aplicaA>0.005){
           res[k].aplicado+=aplicaA;
           res[k].pagos.push({pago:p, monto:aplicaA, saldoDespues:(parseFloat(res[k].deuda.monto)||0)-res[k].aplicado});
@@ -11113,6 +11128,26 @@ function calcContraparte(tipo, nombre){
       if((parseFloat(slot.deuda.monto)||0)-slot.aplicado<=0.005) di++;
     }
     if(restante>0.005) saldoAFavor+=restante;
+  });
+  // Cargo pagado de más (pagos con a.todo): lo que sobró dentro de su bloque pasa a
+  // los cargos pendientes por antigüedad, con un renglón en cada lado; lo que aún
+  // sobre queda como saldo a favor de la cuenta.
+  res.forEach(function(src){
+    var exc=src.aplicado-(parseFloat(src.deuda.monto)||0);
+    if(exc<=0.005) return;
+    var ult=src.pagos.length?src.pagos[src.pagos.length-1].pago.fecha:src.deuda.fecha;
+    for(var t=0;t<res.length && exc>0.005;t++){
+      var dst=res[t]; if(dst===src) continue;
+      var faltaT=(parseFloat(dst.deuda.monto)||0)-dst.aplicado;
+      if(faltaT<=0.005) continue;
+      var m=Math.min(exc,faltaT);
+      dst.aplicado+=m; src.aplicado-=m; exc-=m;
+      dst.pagos.push({pago:{id:'t'+src.deuda.id, folio:src.deuda.folioExterno||'', fecha:ult, desc:'Saldo a favor de '+(src.deuda.folioExterno||'otro cargo')},
+        monto:m, saldoDespues:(parseFloat(dst.deuda.monto)||0)-dst.aplicado});
+      src.pagos.push({pago:{id:'t'+dst.deuda.id, folio:dst.deuda.folioExterno||'', fecha:ult, desc:'Saldo a favor aplicado a '+(dst.deuda.folioExterno||'otro cargo')},
+        monto:m, sube:true, saldoDespues:(parseFloat(src.deuda.monto)||0)-src.aplicado});
+    }
+    if(exc>0.005){ src.aplicado-=exc; saldoAFavor+=exc; }
   });
   // Un reembolso que en su fecha no alcanzó saldo a favor (p. ej. por un cargo
   // capturado después con fecha vieja) se cubre con lo que haya sobrado al final;
@@ -12944,7 +12979,7 @@ function docEstadoFifo(tipo, nombre, completo){
   var porFecha=function(a,b){ return docOrdenFolio(a.deuda,b.deuda); };
   // El completo también lleva los envíos cancelados (en gris, sin sumar al saldo), y
   // los cargos con el mismo Folio Cliente van en un solo bloque (agruparPorFolioCliente).
-  var todosG=agruparPorFolioCliente(cuentaConCancelados(r.items.concat(r.reembolsos),tipo,nombre),tipo);
+  var todosG=agruparPorFolioCliente(cuentaConCancelados(r.items.concat(r.reembolsos.filter(function(x){return !x.anclado;})),tipo,nombre),tipo);
   var pend=todosG.filter(function(s){return !s.liquidada;});
   var lista=completo?todosG:pend;
   // El de proveedor va más ancho porque lleva cuatro columnas más (bruto,
@@ -13093,13 +13128,14 @@ function docEstadoFifo(tipo, nombre, completo){
       }});
     });
     s.pagos.forEach(function(pp,idx){
-      var sd=Math.max(0,pp.saldoDespues), pagado=sd<=0.005;
+      var sd=Math.max(0,pp.saldoDespues), pagado=sd<=0.005, favor=pp.saldoDespues< -0.005;
       bloques.push({h:26, draw:function(ctx,y,W){
         docTxt(ctx,docCorta(ctx,pp.pago.folio||'PAGO',DOC_X_FECHA-DOC_PAD-14,docFM(500,11)),DOC_PAD+8,y+17,docFM(500,11),DOC_TINTA);
         docTxt(ctx,docFechaDia(pp.pago.fecha),DOC_X_FECHA,y+17,docFS(400,11),DOC_TENUE);
         docTxt(ctx,docCorta(ctx,pp.pago.desc||(esCliente?'Pago':'Abono'),anchoCon,docFS(400,12)),xCon,y+17,docFS(400,12),DOC_TEXTO2);
-        docTxt(ctx,'−'+docMonCta(pp.monto,mon),xMonto,y+17,docFM(500,11.5),DOC_VERDE,'right');
-        docTxt(ctx,docMonCta(sd,mon),xSaldo,y+17,docFM(700,12),pagado?DOC_VERDE:DOC_ROJO,'right');
+        docTxt(ctx,(pp.sube?'+':'−')+docMonCta(pp.monto,mon),xMonto,y+17,docFM(500,11.5),pp.sube?DOC_ROJO:DOC_VERDE,'right');
+        if(favor) docTxt(ctx,'a favor '+docMonCta(-pp.saldoDespues,mon),xSaldo,y+17,docFM(600,11.5),DOC_VERDE,'right');
+        else docTxt(ctx,docMonCta(sd,mon),xSaldo,y+17,docFM(700,12),pagado?DOC_VERDE:DOC_ROJO,'right');
       }});
     });
     bloques.push({h:14});
@@ -13825,7 +13861,7 @@ function dctaBodyFifo(tipo, nombre){
   var palabraPago=(tipo==='cobrar')?'Pagos':'Abonos';
   // Cargos con el mismo Folio Cliente van juntos (agruparPorFolioCliente).
   // Los reembolsos van en su renglón, en el lugar que les toca por fecha.
-  var todos=agruparPorFolioCliente(cuentaConCancelados(r.items.concat(r.reembolsos),tipo,nombre),tipo);
+  var todos=agruparPorFolioCliente(cuentaConCancelados(r.items.concat(r.reembolsos.filter(function(x){return !x.anclado;})),tipo,nombre),tipo);
   var pend=todos.filter(function(s){ return !s.liquidada; });
   var venc=pend.filter(function(s){ var dv=deudaDiasVencido(s.deuda); return dv!==null&&dv>0; });
   var pagos=_ordenar(pagosDeuda.filter(function(p){return p.tipo===tipo && p.contraparte===nombre;}));
@@ -13935,12 +13971,15 @@ function dctaExcelHtml(tipo, nombre, filas, r, sumSaldo, sumVenc){
     h+='<tr class="sub"><td class="l"></td><td class="l"></td><td class="l">'+extra+'</td><td></td><td></td><td></td><td></td><td></td>'+
       '<td class="saldo neg">'+fmtMon2(d.monto,mon)+'</td></tr>';
     s.pagos.forEach(function(pp,i){
-      var sd=Math.max(0,pp.saldoDespues);
+      var sd=pp.saldoDespues;
+      // sube = reembolso o saldo a favor que sale del bloque (el saldo regresa hacia cero).
+      var celSaldo=sd< -0.005?'<td class="saldo pos"><small>a favor</small> '+fmtMon2(-sd,mon)+'</td>'
+        :'<td class="saldo '+(sd<=0.005?'pos':'neg')+'">'+fmtMon2(Math.max(0,sd),mon)+'</td>';
       h+='<tr class="pago'+(i===s.pagos.length-1?' fin':'')+'"><td class="l">'+(pp.pago.folio||'')+'</td>'+
         '<td class="l">'+fmtFechaCorta(pp.pago.fecha)+'</td>'+
         '<td class="l">'+(pp.pago.desc||((tipo==='cobrar')?'Pago':'Pago GVF'))+(pp.dirigido?' <small>dirigido</small>':'')+'</td>'+
-        '<td></td><td></td><td></td><td></td><td class="pos">'+fmtMon2(pp.monto,mon)+'</td>'+
-        '<td class="saldo '+(sd<=0.005?'pos':'neg')+'">'+fmtMon2(sd,mon)+'</td></tr>';
+        '<td></td><td></td><td></td><td></td><td class="'+(pp.sube?'neg':'pos')+'">'+(pp.sube?'+':'')+fmtMon2(pp.monto,mon)+'</td>'+
+        celSaldo+'</tr>';
     });
   });
   h+='</tbody></table></div>';
