@@ -10931,7 +10931,7 @@ function folioClientePrefijo(cliente, fechaStr){
 // envios (cancelados incluidos, conservan su folio) y cargos por cobrar (importados).
 function siguienteFolioCliente(cliente, fechaStr){
   var pref=folioClientePrefijo(cliente, fechaStr), max=0, prefL=pref.toLowerCase();
-  // Sin distinguir mayúsculas: los folios viejos de Clemente son CLEM/… y su ID es Clem.
+  // Sin distinguir mayúsculas, por si un folio viejo se capturó con otra combinación.
   var ver=function(f){
     f=String(f||'').trim();
     if(f.toLowerCase().indexOf(prefL)!==0) return;
