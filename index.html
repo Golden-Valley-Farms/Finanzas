@@ -11066,6 +11066,31 @@ function calcContraparte(tipo, nombre){
   var res=ds.map(function(d){return {deuda:d, aplicado:0, pagos:[]};});
   var reembs=todasD.filter(esReembolso).map(function(d){ return {deuda:d, reembolso:true, aplicado:0, pagos:[], favorDespues:0}; });
   var saldoAFavor=0, di=0;
+  // Cargo pagado de más (pagos con a.todo): lo que sobró dentro de su bloque pasa a
+  // los cargos pendientes por antigüedad, con un renglón en cada lado; lo que aún
+  // sobre queda como saldo a favor de la cuenta. Corre también ANTES de aplicar cada
+  // pago nuevo: si no, el pago cubría un cargo que ese sobrante ya había pagado. A media
+  // corrida se aparta lo de los reembolsos del bloque que aún no se procesan.
+  function traspasar(alFinal){ res.forEach(function(src){
+    var exc=src.aplicado-(parseFloat(src.deuda.monto)||0);
+    if(!alFinal) reembs.forEach(function(r){
+      if(!r.anclado && String(r.deuda.refId||'')===String(src.deuda.id)) exc-=parseFloat(r.deuda.monto)||0;
+    });
+    if(exc<=0.005) return;
+    var ult=src.pagos.length?src.pagos[src.pagos.length-1].pago.fecha:src.deuda.fecha;
+    for(var t=0;t<res.length && exc>0.005;t++){
+      var dst=res[t]; if(dst===src) continue;
+      var faltaT=(parseFloat(dst.deuda.monto)||0)-dst.aplicado;
+      if(faltaT<=0.005) continue;
+      var m=Math.min(exc,faltaT);
+      dst.aplicado+=m; src.aplicado-=m; exc-=m;
+      dst.pagos.push({pago:{id:'t'+src.deuda.id, folio:src.deuda.folioExterno||'', fecha:ult, desc:'Saldo a favor de '+(src.deuda.folioExterno||'otro cargo')},
+        monto:m, saldoDespues:(parseFloat(dst.deuda.monto)||0)-dst.aplicado});
+      src.pagos.push({pago:{id:'t'+dst.deuda.id, folio:dst.deuda.folioExterno||'', fecha:ult, desc:'Saldo a favor aplicado a '+(dst.deuda.folioExterno||'otro cargo')},
+        monto:m, sube:true, saldoDespues:(parseFloat(src.deuda.monto)||0)-src.aplicado});
+    }
+    if(alFinal && exc>0.005){ src.aplicado-=exc; saldoAFavor+=exc; }
+  }); }
   // Pagos y reembolsos en orden de fecha (e id): un reembolso toma del saldo a favor
   // que haya en ese momento.
   var eventos=ps.map(function(p){ return {p:p, f:p.fecha||'', id:p.id||0}; })
@@ -11113,6 +11138,7 @@ function calcContraparte(tipo, nombre){
         break;
       }
     });
+    if(restante>0.005) traspasar(false);
     // Pago dirigido a una deuda concreta (p.dirigidoA): se aplica primero ahí, sin
     // importar que haya deudas más antiguas. Es lo que permite abonar a un envío
     // específico en vez de dejar que el FIFO lo mande a la compra más vieja.
@@ -11143,26 +11169,7 @@ function calcContraparte(tipo, nombre){
     }
     if(restante>0.005) saldoAFavor+=restante;
   });
-  // Cargo pagado de más (pagos con a.todo): lo que sobró dentro de su bloque pasa a
-  // los cargos pendientes por antigüedad, con un renglón en cada lado; lo que aún
-  // sobre queda como saldo a favor de la cuenta.
-  res.forEach(function(src){
-    var exc=src.aplicado-(parseFloat(src.deuda.monto)||0);
-    if(exc<=0.005) return;
-    var ult=src.pagos.length?src.pagos[src.pagos.length-1].pago.fecha:src.deuda.fecha;
-    for(var t=0;t<res.length && exc>0.005;t++){
-      var dst=res[t]; if(dst===src) continue;
-      var faltaT=(parseFloat(dst.deuda.monto)||0)-dst.aplicado;
-      if(faltaT<=0.005) continue;
-      var m=Math.min(exc,faltaT);
-      dst.aplicado+=m; src.aplicado-=m; exc-=m;
-      dst.pagos.push({pago:{id:'t'+src.deuda.id, folio:src.deuda.folioExterno||'', fecha:ult, desc:'Saldo a favor de '+(src.deuda.folioExterno||'otro cargo')},
-        monto:m, saldoDespues:(parseFloat(dst.deuda.monto)||0)-dst.aplicado});
-      src.pagos.push({pago:{id:'t'+dst.deuda.id, folio:dst.deuda.folioExterno||'', fecha:ult, desc:'Saldo a favor aplicado a '+(dst.deuda.folioExterno||'otro cargo')},
-        monto:m, sube:true, saldoDespues:(parseFloat(src.deuda.monto)||0)-src.aplicado});
-    }
-    if(exc>0.005){ src.aplicado-=exc; saldoAFavor+=exc; }
-  });
+  traspasar(true);
   // Un reembolso que en su fecha no alcanzó saldo a favor (p. ej. por un cargo
   // capturado después con fecha vieja) se cubre con lo que haya sobrado al final;
   // lo que aún falte queda como saldo pendiente.
